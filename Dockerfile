@@ -11,7 +11,7 @@ ARG DRIVER_GID=1000
 ARG SYSTEM_DEPS_READY=0
 
 RUN if [ "${SYSTEM_DEPS_READY}" != "1" ]; then \
-        sed -i 's|security.ubuntu.com|archive.ubuntu.com|g' /etc/apt/sources.list \
+        if [ -f /etc/apt/sources.list ]; then sed -i 's|security.ubuntu.com|archive.ubuntu.com|g' /etc/apt/sources.list; fi \
         && apt-get update \
         && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates \
@@ -62,8 +62,12 @@ RUN uv sync \
         --no-editable \
         --python /usr/bin/python3 \
     && uv cache clean \
-    && groupadd --gid "${DRIVER_GID}" driver \
-    && useradd --uid "${DRIVER_UID}" --gid driver --no-create-home driver \
+    && existing_user="$(getent passwd "${DRIVER_UID}" | cut -d: -f1 || true)" \
+    && if [ -n "${existing_user}" ] && [ "${existing_user}" != "driver" ]; then userdel "${existing_user}"; fi \
+    && existing_group="$(getent group "${DRIVER_GID}" | cut -d: -f1 || true)" \
+    && if [ -n "${existing_group}" ] && [ "${existing_group}" != "driver" ]; then groupdel "${existing_group}"; fi \
+    && (getent group driver >/dev/null || groupadd --gid "${DRIVER_GID}" driver) \
+    && (id -u driver >/dev/null 2>&1 || useradd --uid "${DRIVER_UID}" --gid "${DRIVER_GID}" --no-create-home driver) \
     && mkdir -p /workspace \
     && chown driver:driver /workspace
 
