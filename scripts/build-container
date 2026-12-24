@@ -3,12 +3,16 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 image="${BLENDER_DRIVER_IMAGE:-blender-driver:dev}"
-: "${BLENDER_DRIVER_BASE_IMAGE:?set BLENDER_DRIVER_BASE_IMAGE to the maintained base image}"
-: "${BLENDER_DRIVER_UV_IMAGE:?set BLENDER_DRIVER_UV_IMAGE to the maintained uv image}"
-base_image="${BLENDER_DRIVER_BASE_IMAGE}"
-uv_image="${BLENDER_DRIVER_UV_IMAGE}"
 system_deps_ready="${BLENDER_DRIVER_SYSTEM_DEPS_READY:-0}"
+image_args=()
 proxy_args=()
+
+if [[ -n "${BLENDER_DRIVER_BASE_IMAGE:-}" ]]; then
+    image_args+=(--build-arg "BASE_IMAGE=${BLENDER_DRIVER_BASE_IMAGE}")
+fi
+if [[ -n "${BLENDER_DRIVER_UV_IMAGE:-}" ]]; then
+    image_args+=(--build-arg "UV_IMAGE=${BLENDER_DRIVER_UV_IMAGE}")
+fi
 
 for name in HTTP_PROXY HTTPS_PROXY NO_PROXY; do
     value="${!name:-}"
@@ -20,8 +24,7 @@ done
 exec docker buildx build \
     --load \
     --network host \
-    --build-arg "BASE_IMAGE=${base_image}" \
-    --build-arg "UV_IMAGE=${uv_image}" \
+    "${image_args[@]}" \
     --build-arg "DRIVER_UID=$(id -u)" \
     --build-arg "DRIVER_GID=$(id -g)" \
     --build-arg "SYSTEM_DEPS_READY=${system_deps_ready}" \

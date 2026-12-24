@@ -6,6 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -40,16 +47,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build blender-driver image
-        run: |
-          docker build \
-            --build-arg BASE_IMAGE=ubuntu:24.04 \
-            --build-arg UV_IMAGE=ghcr.io/astral-sh/uv:0.9.26 \
-            -t blender-driver:ci \
-            .
+      - name: Build blender-driver image with Dockerfile defaults
+        run: docker build -t blender-driver:ci .
 
-      - name: Smoke check CLI and non-root user
+      - name: Smoke check CLI, non-root user, and writable runtime dirs
         run: |
           docker run --rm blender-driver:ci --help
-          test "$(docker run --rm --entrypoint id blender-driver:ci -u)" = "1000"
-          test "$(docker run --rm --entrypoint id blender-driver:ci -un)" = "driver"
+          docker run --rm --entrypoint sh blender-driver:ci -ec 'test "$(id -u)" = "1000" && test "$(id -un)" = "driver" && test -w /workspace && test -w /dev/shm'

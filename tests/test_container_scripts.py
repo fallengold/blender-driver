@@ -453,3 +453,63 @@ def test_dockerfile_installs_nvidia_dispatch_manifests() -> None:
     for filename in ("10_nvidia.json", "nvidia_icd.json", "nvidia_layers.json"):
         assert f"COPY docker/{filename} " in dockerfile
         assert (REPOSITORY / "docker" / filename).is_file()
+
+
+BUILD_CONTAINER = REPOSITORY / "scripts/build-container"
+
+
+@pytest.mark.parametrize(
+    ("base_env", "uv_env", "expected_present", "expected_absent"),
+    [
+        (None, None, (), ("BASE_IMAGE=", "UV_IMAGE=")),
+        ("custom/ubuntu:24.04", None, ("BASE_IMAGE=custom/ubuntu:24.04",), ("UV_IMAGE=",)),
+        (None, "custom/uv:0.9.26", ("UV_IMAGE=custom/uv:0.9.26",), ("BASE_IMAGE=",)),
+        (
+            "custom/ubuntu:24.04",
+            "custom/uv:0.9.26",
+            ("BASE_IMAGE=custom/ubuntu:24.04", "UV_IMAGE=custom/uv:0.9.26"),
+            (),
+        ),
+        ("", "", (), ("BASE_IMAGE=", "UV_IMAGE=")),
+    ],
+)
+def test_build_container_forwards_only_nonempty_image_overrides(
+    tmp_path: Path,
+    base_env: str | None,
+    uv_env: str | None,
+    expected_present: tuple[str, ...],
+    expected_absent: tuple[str, ...],
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    capture = tmp_path / "build-args"
+    fake_docker = bin_dir / "docker"
+    fake_docker.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "printf '%s\\0' \"$@\" > \"${DOCKER_BUILD_CAPTURE}\"\n",
+        encoding="utf-8",
+    )
+    fake_docker.chmod(0o755)
+
+    env = os.environ.copy()
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["DOCKER_BUILD_CAPTURE"] = str(capture)
+    env.pop("BLENDER_DRIVER_BASE_IMAGE", None)
+    env.pop("BLENDER_DRIVER_UV_IMAGE", None)
+    if base_env is not None:
+        env["BLENDER_DRIVER_BASE_IMAGE"] = base_env
+    if uv_env is not None:
+        env["BLENDER_DRIVER_UV_IMAGE"] = uv_env
+
+    subprocess.run([BUILD_CONTAINER], cwd=REPOSITORY, env=env, check=True)
+    args = [item.decode() for item in capture.read_bytes().split(b"\0") if item]
+
+    assert args[:2] == ["buildx", "build"]
+    build_arg_values = [
+        args[idx + 1] for idx, value in enumerate(args) if value == "--build-arg"
+    ]
+    for item in expected_present:
+        assert item in build_arg_values, build_arg_values
+    for prefix in expected_absent:
+        assert not any(val.startswith(prefix) for val in build_arg_values), build_arg_values

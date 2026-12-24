@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG UV_IMAGE
-ARG BASE_IMAGE
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.26
+ARG BASE_IMAGE=ubuntu:24.04
 FROM ${UV_IMAGE} AS uv
 
 FROM ${BASE_IMAGE}
