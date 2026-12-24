@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+    printf 'usage: %s WORKSPACE [blender-driver run options...]\n' "$0" >&2
+    exit 2
+fi
+
+workspace="$1"
+shift
+for argument in "$@"; do
+    case "${argument}" in
+        --code-error-recovery|--code-error-recovery=*|--checkpoint-root|--checkpoint-root=*)
+            printf '%s is managed by BLENDER_DRIVER_CODE_ERROR_RECOVERY and BLENDER_DRIVER_CHECKPOINT_TMPFS_SIZE\n' "${argument%%=*}" >&2
+            exit 2
+            ;;
+    esac
+done
+mkdir -p "${workspace}"
+workspace="$(realpath "${workspace}")"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+image="${BLENDER_DRIVER_IMAGE:-blender-driver:dev}"
+blender_dir="${BLENDER_DIR:-}"
+port="${BLENDER_DRIVER_PORT:-8000}"
+memory="${BLENDER_DRIVER_MEMORY:-8g}"
+tmpfs_size="${BLENDER_DRIVER_TMPFS_SIZE:-2g}"
+checkpoint_tmpfs_size="${BLENDER_DRIVER_CHECKPOINT_TMPFS_SIZE:-1g}"
+code_error_recovery="${BLENDER_DRIVER_CODE_ERROR_RECOVERY:-document}"
+name="${BLENDER_DRIVER_CONTAINER:-blender-driver-$(id -u)-$$}"
+gpus="${BLENDER_DRIVER_GPUS:-}"
+detach="${BLENDER_DRIVER_DETACH:-0}"
+start_timeout="${BLENDER_DRIVER_START_TIMEOUT:-120}"
+gpu_args=()
+checkpoint_docker_args=()
+checkpoint_driver_args=()
+run_args=(run)
+
+if [[ -z "${blender_dir}" || ! -x "${blender_dir}/blender" ]]; then
+    printf 'BLENDER_DIR must name a Blender distribution containing an executable blender\n' >&2
+    exit 2
+fi
+blender_dir="$(realpath "${blender_dir}")"
+
+if [[ -n "${gpus}" ]]; then
+    gpu_args+=(--gpus "${gpus}")
+fi
+
+case "${detach}" in
+    0) ;;
+    1) run_args+=(--detach) ;;
+    *)
+        printf 'BLENDER_DRIVER_DETACH must be 0 or 1\n' >&2
+        exit 2
+        ;;
+esac
+
+case "${code_error_recovery}" in
+    document)
+        checkpoint_docker_args+=(
+            --tmpfs "/run/blender-driver-checkpoints:rw,noexec,nosuid,nodev,size=${checkpoint_tmpfs_size},mode=1777"
+        )
+        checkpoint_driver_args+=(--checkpoint-root /run/blender-driver-checkpoints)
+        ;;
+    none) ;;
+    *)
+        printf 'BLENDER_DRIVER_CODE_ERROR_RECOVERY must be document or none\n' >&2
+        exit 2
+        ;;
+esac
+
+if ! [[ "${start_timeout}" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'BLENDER_DRIVER_START_TIMEOUT must be a positive integer\n' >&2
+    exit 2
+fi
+
+manifest="${workspace}/trace/connection.json"
+cid_directory=""
+cidfile=""
+docker_output=""
+if [[ "${detach}" == 1 ]]; then
+    if [[ -e "${manifest}" ]]; then
+        printf 'refusing detached launch with existing manifest: %s\n' "${manifest}" >&2
+        exit 2
+    fi
+    if ! command -v uv >/dev/null 2>&1; then
+        printf 'detached launch requires uv on PATH\n' >&2
+        exit 2
+    fi
+    cid_directory="$(mktemp -d "${TMPDIR:-/tmp}/blender-driver-cid.XXXXXX")"
+    cidfile="${cid_directory}/container.cid"
+    docker_output="${cid_directory}/docker.stdout"
+    run_args+=(--cidfile "${cidfile}")
+fi
+
+docker_command=(docker "${run_args[@]}" \
+    --rm \
+    --init \
+    --name "${name}" \
+    --read-only \
+    --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --memory "${memory}" \
+    --memory-swap "${memory}" \
+    --pids-limit 512 \
+    --shm-size 1g \
+    --tmpfs "/tmp:rw,size=${tmpfs_size},mode=1777" \
+    "${checkpoint_docker_args[@]}" \
+    --mount "type=bind,src=${workspace},dst=/workspace" \
+    --mount "type=bind,src=${blender_dir},dst=/opt/blender,readonly" \
+    --publish "127.0.0.1:${port}:8000" \
+    "${gpu_args[@]}" \
+    "${image}" \
+    run \
+    --workspace /workspace \
+    --blender /opt/blender/blender \
+    --host 0.0.0.0 \
+    --port 8000 \
+    --advertise-base-url "http://127.0.0.1:${port}" \
+    --state-dir /tmp/blender-driver-state \
+    --code-error-recovery "${code_error_recovery}" \
+    "${checkpoint_driver_args[@]}" \
+    "$@")
+
+if [[ "${detach}" == 0 ]]; then
+    exec "${docker_command[@]}"
+fi
+
+cleanup_needed=1
+container_id=""
+docker_client_pid=""
+cleanup_startup_files() {
+    rm -f "${cidfile}" "${docker_output}"
+    rmdir "${cid_directory}" 2>/dev/null || true
+}
+cleanup_detached() {
+    if [[ -n "${docker_client_pid}" ]] && kill -0 "${docker_client_pid}" 2>/dev/null; then
+        kill "${docker_client_pid}" 2>/dev/null || true
+    fi
+    if [[ -z "${container_id}" && -s "${cidfile}" ]]; then
+        container_id="$(<"${cidfile}")"
+    fi
+    if [[ "${cleanup_needed}" == 1 ]]; then
+        if [[ -n "${container_id}" ]]; then
+            docker stop "${container_id}" >/dev/null 2>&1 || true
+        fi
+    fi
+    cleanup_startup_files
+}
+trap cleanup_detached EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+"${docker_command[@]}" >"${docker_output}" &
+docker_client_pid=$!
+docker_status=0
+while [[ " $(jobs -pr) " == *" ${docker_client_pid} "* ]]; do
+    sleep 0.1
+done
+wait "${docker_client_pid}" || docker_status=$?
+docker_client_pid=""
+if [[ "${docker_status}" != 0 ]]; then
+    printf 'detached container failed to start\n' >&2
+    exit 1
+fi
+if [[ -s "${cidfile}" ]]; then
+    container_id="$(<"${cidfile}")"
+else
+    container_id="$(<"${docker_output}")"
+fi
+if [[ -z "${container_id}" ]]; then
+    printf 'detached container did not report an id\n' >&2
+    exit 1
+fi
+
+deadline=$((SECONDS + start_timeout))
+service_url="http://127.0.0.1:${port}"
+while (( SECONDS < deadline )); do
+    running="$(docker inspect --format '{{.State.Running}}' "${container_id}" 2>/dev/null || true)"
+    if [[ "${running}" != true ]]; then
+        printf 'detached container exited before readiness: %s\n' "${container_id}" >&2
+        docker logs "${container_id}" >&2 2>/dev/null || true
+        exit 1
+    fi
+    if [[ -f "${manifest}" ]] && \
+        uv run --project "${script_dir}/.." --no-sync python \
+            "${script_dir}/check_container_readiness.py" \
+            "${manifest}" "${service_url}"; then
+        cleanup_needed=0
+        cleanup_startup_files
+        trap - EXIT INT TERM
+        printf 'container_id=%s\nmanifest=%s\n' "${container_id}" "${manifest}"
+        exit 0
+    fi
+    sleep 0.2
+done
+
+printf 'detached container readiness timed out after %ss: %s\n' \
+    "${start_timeout}" "${container_id}" >&2
+docker logs "${container_id}" >&2 2>/dev/null || true
+exit 1

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+uv_bin="${UV_BIN:-$(command -v uv || true)}"
+
+if [[ -z "$uv_bin" ]]; then
+  printf 'error: uv was not found before cleaning the environment\n' >&2
+  printf 'set UV_BIN=/absolute/path/to/uv and try again\n' >&2
+  exit 1
+fi
+
+tool_bin="$project_root/.driver/bin"
+mkdir -p "$tool_bin"
+ln -sfn "$uv_bin" "$tool_bin/uv"
+
+if [[ $# -eq 0 ]]; then
+  printf 'Entering clean Blender Driver shell. Exit with: exit\n'
+fi
+printf 'uv: %s\n' "$uv_bin"
+
+exec /usr/bin/env -i \
+  HOME="$HOME" \
+  USER="${USER:-$(id -un)}" \
+  LOGNAME="${LOGNAME:-${USER:-$(id -un)}}" \
+  SHELL=/bin/bash \
+  PATH="$tool_bin:$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+  LANG="${LANG:-C.UTF-8}" \
+  TERM="${TERM:-xterm-256color}" \
+  DISPLAY="${DISPLAY:-}" \
+  WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+  XDG_SESSION_TYPE="${XDG_SESSION_TYPE:-}" \
+  DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}" \
+  XAUTHORITY="${XAUTHORITY:-}" \
+  BLENDER_DRIVER_CLEAN_ENV=1 \
+  /bin/bash --noprofile --norc "$@"

@@ -1,0 +1,51 @@
+[project]
+name = "blender-driver"
+version = "0.1.0"
+description = "Linux-only lifecycle and control runtime for disposable Blender environments"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "httpx>=0.28,<1",
+    "pillow>=11,<13",
+    "pydantic==2.13.2",
+    "python-xlib>=0.33,<1",
+    "starlette>=0.47,<1",
+    "uvicorn>=0.35,<1",
+]
+
+[project.scripts]
+blender-driver = "blender_driver.cli:main"
+
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["blender_driver"]
+
+[tool.coverage.report]
+fail_under = 84
+show_missing = true
+skip_covered = true
+precision = 1
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[dependency-groups]
+dev = [
+    "pytest==9.0.3",
+    "pytest-asyncio>=1,<2",
+    "pytest-cov==7.0.0",
+    "ruff==0.15.11",
+]

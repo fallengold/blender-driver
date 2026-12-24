@@ -1,0 +1,13 @@
+.git
+.driver
+.pytest_cache
+.ruff_cache
+.uv-cache
+.uv-cache-local
+.venv
+build
+dist
+workspaces
+*.egg-info
+**/__pycache__
+**/*.pyc
