@@ -45,12 +45,16 @@ evaluation, see [BlenderUniverse](https://github.com/fallengold/BlenderUniverse)
 See [docs/BUILD.md](docs/BUILD.md) for container builds and GPU preflight
 checks, and [docs/ENVELOPES.md](docs/ENVELOPES.md) for trust boundaries.
 
-## Run
+## Install & Run
 
 ```bash
-blender-driver run \
-  --workspace ./workspace \
-  --blender /absolute/path/to/blender \
+git clone https://github.com/fallengold/blender-driver.git
+cd blender-driver
+uv sync --locked
+
+uv run --no-sync blender-driver run \
+  --workspace "$PWD/workspace" \
+  --blender /opt/blender/blender \
   --code-error-recovery document
 ```
 
@@ -59,10 +63,10 @@ The service writes `trace/connection.json` (schema
 process IDs, display, and recovery policy. Health and Desktop routes are derived
 from `service_url`. The manifest contains no credentials.
 
-Stop the active service with:
+Stop the active service from another terminal in the same repository directory:
 
 ```bash
-blender-driver stop
+uv run --no-sync blender-driver stop
 ```
 
 See [docs/API.md](docs/API.md) for the HTTP contract and
